@@ -1,6 +1,6 @@
-version=2.65.0
-file=MuleLogger.lua 410640
+version=2.66.0
+file=MuleLogger.lua 412837
 file=Update.lua 17428
-file=README.md 32513
-file=CHANGELOG.md 155694
+file=README.md 32851
+file=CHANGELOG.md 156133
 file=tools/charselect_watch.py 15994

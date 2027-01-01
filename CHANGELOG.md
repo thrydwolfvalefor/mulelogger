@@ -2304,3 +2304,9 @@ Backup: backup/MuleLogger, README, CHANGELOG v2.55.0 2026-12-18.
 - Everything is downloaded and checked first; replaced files go to `backup/`; refused during a run; `data/` and `ML_Status.lua`
   are never touched. New `Update.lua`.
 - Backup: backup/MuleLogger v2.64.2, CHANGELOG, README (2026-12-30).
+
+## v2.66.0 (2027-01-01) - every sweep ends on Shadowhammer (Mark)
+- `//ml rec` / `mail`, `extend`, `cash`, `buy`, `rich humus`, `coalition humus`, `arbor`, `eph` and `furrow recheck` log back into
+  `return_character` (shadowhammer) when they are done, as `//ml login` and `//ml smart` already did.
+- Not after `//ml stop`, and not after a login or logout that failed.
+- Backup: backup/MuleLogger v2.65.0, CHANGELOG, README (2027-01-01).

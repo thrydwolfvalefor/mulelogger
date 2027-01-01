@@ -1,6 +1,6 @@
 _addon.name = 'MuleLogger'
 _addon.author = 'Shadowhammer'
-_addon.version = '2.65.0'
+_addon.version = '2.66.0'
 _addon.language = 'english'
 _addon.commands = {'mulelogger', 'ml'}
 
@@ -198,7 +198,8 @@ local config = {
     -- into the garden. Max wait for its answer (it may do books first).
     auto_enter_garden_from_port = true,
     -- v2.64.0 (Mark): //ml login and //ml smart end (and //ml smart waits)
-    -- on this character ('' = stay on the last one).
+    -- on this character; v2.66.0: rec, extend, cash, buy, rich / coalition
+    -- humus, arbor, eph and furrow recheck too ('' = stay on the last one).
     return_character = 'shadowhammer',
     smart_return_min_minutes = 10,     -- //ml smart: only when the next job is at least this far off
     go_home_timeout_seconds = 600,     -- //ml smart started outside the garden: //gh enter home (aa nav)
@@ -5919,6 +5920,26 @@ function HOME.back(label)
     return true
 end
 
+-- v2.66.0 (Mark): runs one of the sweeps (//ml rec, extend, cash, ...), then
+-- logs back into return_character. Not after //ml stop, and not after a
+-- login / logout that failed (the screen is unknown - no keys into the game).
+do
+    local login = login_to_character
+    login_to_character = function(...)
+        local ok = login(...)
+        if not ok then state.login_failed = true end
+        return ok
+    end
+end
+function HOME.run(label, sweep)
+    state.stop_requested, state.login_failed = nil, nil
+    sweep()
+    if state.running or state.stop_requested or state.login_failed or not is_logged_in() then return end
+    state.running, state.finish_requested = true, false
+    HOME.back(label)
+    state.running = false
+end
+
 -- //ml smart: visit whoever pick_next_smart_target says, or stay logged
 -- in and wait (announcing every smart_status_interval_seconds) - it only
 -- logs out/in when there's real work.
@@ -6742,6 +6763,7 @@ end
 local function cancel_current_run_if_any(new_label)
     if state.running then
         log('Cancelling the current run to start ' .. new_label .. ' instead...')
+        state.stop_requested = true
         state.running = false
         state.finish_requested = false
         windower.send_command('gh stop')
@@ -6969,6 +6991,7 @@ local function mulelogger_command(...)
     elseif command == 'stop' or command == 'abort' then
         if state.running then
             log('Stopping after the current step finishes (login wait / due-check / pass / logout)...')
+            state.stop_requested = true
             state.running = false
             state.finish_requested = false
             windower.send_command('gh stop')
@@ -7003,7 +7026,7 @@ local function mulelogger_command(...)
             state.finish_requested = false
             state.current_mule = 0
             state.total_mules = 0
-            LOGIN.furrow_recheck()
+            HOME.run('//ml furrow recheck', LOGIN.furrow_recheck)
             return
         end
         if sub ~= 'done' and sub ~= 'reset' then
@@ -7046,7 +7069,7 @@ local function mulelogger_command(...)
         state.current_mule = 0
         state.total_mules = 0
         log('Starting assistant contract extensions (lining every assistant up to the longest contract) - nothing else is done. //ml stop to end.')
-        EXTEND.sweep(min_days)
+        HOME.run('//ml extend', function() EXTEND.sweep(min_days) end)
 
     elseif command == 'login' then
         -- //ml login [force]: daily login + RoE / Unity chat only (LOGIN.sweep).
@@ -7079,7 +7102,7 @@ local function mulelogger_command(...)
         state.current_mule = 0
         state.total_mules = 0
         log('Starting //ml buy ' .. what .. (bforce and ' force' or '') .. ' - Greeter Moogle prize, mailed to ' .. display_name(LOGIN.BUYS[what].mail_to) .. '. //ml stop to end.')
-        LOGIN.buy_sweep(what, bforce)
+        HOME.run('//ml buy ' .. what, function() LOGIN.buy_sweep(what, bforce) end)
 
     elseif command == 'rec' or command == 'mail' then
         local force, limit = false, nil
@@ -7101,7 +7124,7 @@ local function mulelogger_command(...)
         state.total_mules = 0
         log('Starting mail sweep' .. (force and ' (FORCE: every character, takes everything in each Delivery Box)' or ' (characters with tracked mail only)')
             .. (limit and (' - this character + the next ' .. (limit - 1) .. ' in the list') or '') .. ' - //gh rec on each, nothing else. //ml stop to end.')
-        mail_sweep(force, limit)
+        HOME.run('//ml rec', function() mail_sweep(force, limit) end)
 
     elseif command == 'cash' then
         -- //ml cash: top up characters under cash_threshold (CASH.run).
@@ -7115,7 +7138,7 @@ local function mulelogger_command(...)
         state.current_mule = 0
         state.total_mules = 0
         log('Starting //ml cash - nothing else is done. //ml stop to end.')
-        CASH.run()
+        HOME.run('//ml cash', CASH.run)
 
     elseif command == 'humus' or (command == 'coalition' and (args[2] or ''):lower() ~= 'humus') then
         -- Renamed in v2.25.0 (Mark): //ml humus -> //ml rich humus,
@@ -7139,7 +7162,7 @@ local function mulelogger_command(...)
             state.current_mule = 0
             state.total_mules = 0
             log('Starting //ml rich humus even - nothing else is done. //ml stop to end.')
-            ARBOR.run(false, ARBOR.humus_spec())
+            HOME.run('//ml rich humus even', function() ARBOR.run(false, ARBOR.humus_spec()) end)
             return
         end
         local amount
@@ -7160,10 +7183,10 @@ local function mulelogger_command(...)
         state.total_mules = 0
         if amount then
             log('Starting //ml rich humus ' .. amount .. ' - nothing else is done. //ml stop to end.')
-            HUMUS.give(amount)
+            HOME.run('//ml rich humus', function() HUMUS.give(amount) end)
         else
             log('Starting //ml rich humus - nothing else is done. //ml stop to end.')
-            ARBOR.run(false, ARBOR.rich_spec())
+            HOME.run('//ml rich humus', function() ARBOR.run(false, ARBOR.rich_spec()) end)
         end
 
     elseif command == 'coalition' then
@@ -7189,7 +7212,7 @@ local function mulelogger_command(...)
         state.current_mule = 0
         state.total_mules = 0
         log('Starting //ml coalition humus ' .. amount .. ' - nothing else is done. //ml stop to end.')
-        HUMUS.give(amount, HUMUS.coalition_spec())
+        HOME.run('//ml coalition humus', function() HUMUS.give(amount, HUMUS.coalition_spec()) end)
 
     elseif command == 'eph' then
         -- //ml eph [status] (v2.41.0): Ephemeral Moogle crystals from the
@@ -7208,7 +7231,7 @@ local function mulelogger_command(...)
         state.current_mule = 0
         state.total_mules = 0
         log('Starting //ml eph - nothing else is done. //ml stop to end.')
-        EPH.run()
+        HOME.run('//ml eph', EPH.run)
 
     elseif command == 'arbor' then
         -- //ml arbor: even out arbor_item between the characters planting it (ARBOR.run).
@@ -7222,7 +7245,7 @@ local function mulelogger_command(...)
         state.current_mule = 0
         state.total_mules = 0
         log('Starting //ml arbor - nothing else is done. //ml stop to end.')
-        ARBOR.run()
+        HOME.run('//ml arbor', ARBOR.run)
 
     elseif ({inv = true, inventory = true, pop = true, send = true, org = true})[command] then
         error_log('The inventory commands moved to GardenHelper: //gh ' .. table.concat(args, ' ') .. ' (//gh inv help).')
@@ -7242,17 +7265,17 @@ local function mulelogger_command(...)
             '  smart - only logs out/in when something is due (furrows ready, daily modules / books / node fertilizer, a daily login for no-garden characters, tracked mail); otherwise waits, announcing every ' .. config.smart_status_interval_seconds .. 's. Start it logged into any character',
             '  update [check|force|previous|<version>|list] - install the newest MuleLogger from GitHub (thrydwolfvalefor/mulelogger) and reload; old files go to backup/',
             '  lean [status|off|on] - lean mode: every run unloads all addons but lean_keep in config (and sets draw distance ' .. tostring(config.lean_drawdistance) .. '), loaded back ' .. tostring(config.lean_end_delay_seconds) .. 's after it ends; off = load them back now (rest of this run), on = unload now',
-            '  extend [days=' .. config.extend_min_days .. '] - find the longest assistant contract on any character, then log into every character with an assistant more than 7 days short of it and ONLY extend those, by packet - no typing (so all expire within 7 days of each other; the weeks box + typing only if the moogle does not answer). Longest under days = it gets 9 more weeks first. //ml smart does the same as Tier 13 (smart_extend). Stays on the last one',
-            '  buy shank1 [force] - from the logged-in character down the list, each character runs //gh buy shank1 (Savory Shank from its city\'s Greeter Moogle, back to the garden, mailed to Shadowhammer); skips Shadowhammer, characters done this campaign and those with known login points under 1000 (force = all). Stays on the last one',
-            '  login [force] - from the logged-in character down the list, log into every character without today\'s daily login (status L not D) and ONLY set RoE + send the Unity chat line (//gh roe auto), then on to the next. force = every character, even if already logged in today, RoE set again (Unity chat: GardenHelper\'s 90-min limit per character still applies). Login points for //ml status are also read from Windower\'s chat logs. Stays on the last one',
-            '  rec [force] [count] - mail sweep: from the logged-in character down the list, log into each one with tracked mail and run //gh rec only (force = every character, //gh rec force). count = only this character + the next count-1 (e.g. rec force 3). Stays on the last one',
-            '  cash - ' .. display_name(config.cash_from) .. ' mails every character under ' .. format_gil(config.cash_threshold) .. ' enough gil to reach it (at least ' .. format_gil(config.cash_amount) .. '), lowest first, one at a time (log in to ' .. display_name(config.cash_from) .. ', //gh gil, log in to the receiver, //gh rec force, back). Keeps ' .. format_gil(config.cash_reserve) .. '; ? gil = skipped. Stays on the last receiver',
-            '  rich humus - ' .. tostring(config.humus_item) .. ' shared by weight (furrows / 3 x seed speed, ' .. tostring(config.humus_fast_seed_hours) .. 'h seed = x' .. tostring(config.humus_fast_seed_multiplier) .. ', ' .. tostring(config.humus_slow_seed_hours) .. 'h+ = x1) between ' .. display_name(config.humus_from) .. ' and everyone else, from everyone\'s findAll count + Delivery Box - does not start on ' .. display_name(config.humus_from) .. '. Anyone more than humus_tolerance (' .. tostring(config.humus_tolerance) .. ') off their share gives / takes; the rest are left alone. skip_characters / receive_mail off / furrow off left out. Same rounds as arbor. Stays on the last one',
+            '  extend [days=' .. config.extend_min_days .. '] - find the longest assistant contract on any character, then log into every character with an assistant more than 7 days short of it and ONLY extend those, by packet - no typing (so all expire within 7 days of each other; the weeks box + typing only if the moogle does not answer). Longest under days = it gets 9 more weeks first. //ml smart does the same as Tier 13 (smart_extend). Ends back on ' .. display_name(config.return_character) .. '',
+            '  buy shank1 [force] - from the logged-in character down the list, each character runs //gh buy shank1 (Savory Shank from its city\'s Greeter Moogle, back to the garden, mailed to Shadowhammer); skips Shadowhammer, characters done this campaign and those with known login points under 1000 (force = all). Ends back on ' .. display_name(config.return_character) .. '',
+            '  login [force] - from the logged-in character down the list, log into every character without today\'s daily login (status L not D) and ONLY set RoE + send the Unity chat line (//gh roe auto), then on to the next. force = every character, even if already logged in today, RoE set again (Unity chat: GardenHelper\'s 90-min limit per character still applies). Login points for //ml status are also read from Windower\'s chat logs. Ends back on ' .. display_name(config.return_character) .. '',
+            '  rec [force] [count] - mail sweep: from the logged-in character down the list, log into each one with tracked mail and run //gh rec only (force = every character, //gh rec force). count = only this character + the next count-1 (e.g. rec force 3). Ends back on ' .. display_name(config.return_character) .. '',
+            '  cash - ' .. display_name(config.cash_from) .. ' mails every character under ' .. format_gil(config.cash_threshold) .. ' enough gil to reach it (at least ' .. format_gil(config.cash_amount) .. '), lowest first, one at a time (log in to ' .. display_name(config.cash_from) .. ', //gh gil, log in to the receiver, //gh rec force, back). Keeps ' .. format_gil(config.cash_reserve) .. '; ? gil = skipped. Ends back on ' .. display_name(config.return_character) .. '',
+            '  rich humus - ' .. tostring(config.humus_item) .. ' shared by weight (furrows / 3 x seed speed, ' .. tostring(config.humus_fast_seed_hours) .. 'h seed = x' .. tostring(config.humus_fast_seed_multiplier) .. ', ' .. tostring(config.humus_slow_seed_hours) .. 'h+ = x1) between ' .. display_name(config.humus_from) .. ' and everyone else, from everyone\'s findAll count + Delivery Box - does not start on ' .. display_name(config.humus_from) .. '. Anyone more than humus_tolerance (' .. tostring(config.humus_tolerance) .. ') off their share gives / takes; the rest are left alone. skip_characters / receive_mail off / furrow off left out. Same rounds as arbor. Ends back on ' .. display_name(config.return_character) .. '',
             '  rich humus <amount> - ' .. display_name(config.humus_from) .. ' tops every character up to amount ' .. tostring(config.humus_item) .. ' (same ones left out; no weights). Counts what each already has first (findAll + Delivery Box) and sends only the difference - anyone at amount is left alone, and a restart never sends twice. If it runs short it sends what it can and //ml rich humus <amount> again finishes the rest',
-            '  rich humus even - ' .. tostring(config.humus_item) .. ' shared EQUALLY (no weights) between ' .. display_name(config.humus_from) .. ' and everyone rich humus sends to: anyone over gives, anyone short is topped up, until highest - lowest is at most smart_humus_spread (' .. tostring(config.smart_humus_spread) .. '). findAll + Delivery Box counts; same rounds as arbor. Stays on the last one',
+            '  rich humus even - ' .. tostring(config.humus_item) .. ' shared EQUALLY (no weights) between ' .. display_name(config.humus_from) .. ' and everyone rich humus sends to: anyone over gives, anyone short is topped up, until highest - lowest is at most smart_humus_spread (' .. tostring(config.smart_humus_spread) .. '). findAll + Delivery Box counts; same rounds as arbor. Ends back on ' .. display_name(config.return_character) .. '',
             '  coalition humus [amount] - ' .. display_name(config.coalition_from) .. ' tops every other character up to amount (default ' .. tostring(config.coalition_amount) .. ') ' .. tostring(config.coalition_item) .. ', counting what each already has first (findAll + Delivery Box) - anyone who has it is left alone (skip_characters / receive_mail off left out; furrow off still gets it). Same rounds as rich humus <amount>',
-            '  arbor - evens out ' .. tostring(config.arbor_item) .. ' between the characters whose characters.lua seed is ' .. tostring(config.arbor_item) .. ' (nobody else\'s is counted or touched): highest - lowest at most ' .. tostring(config.arbor_spread) .. ', moving as few as it can (over the band gives down to its top, under gets up to its bottom). findAll + Delivery Box counts; skip_characters / receive_mail off / furrow off left out. Logs into each giver (//gh mailitem), then each taker (//gh rec force + //findall). Stays on the last one',
-            '  eph - crystals saved at the Ephemeral Moogle on the mules that don\'t craft (eph_donors) go to the crafters (eph_crafters) in full stacks of clusters only (' .. EPH.STACK .. ' crystals = 12 clusters at a time): each stack to the crafter with the fewest of that element (bags + own moogle + Delivery Box). Logs into each donor with a full stack, //gh ephwithdraw, //gh mailitem. The crafters pick it up as tracked mail. Stays on the last one',
+            '  arbor - evens out ' .. tostring(config.arbor_item) .. ' between the characters whose characters.lua seed is ' .. tostring(config.arbor_item) .. ' (nobody else\'s is counted or touched): highest - lowest at most ' .. tostring(config.arbor_spread) .. ', moving as few as it can (over the band gives down to its top, under gets up to its bottom). findAll + Delivery Box counts; skip_characters / receive_mail off / furrow off left out. Logs into each giver (//gh mailitem), then each taker (//gh rec force + //findall). Ends back on ' .. display_name(config.return_character) .. '',
+            '  eph - crystals saved at the Ephemeral Moogle on the mules that don\'t craft (eph_donors) go to the crafters (eph_crafters) in full stacks of clusters only (' .. EPH.STACK .. ' crystals = 12 clusters at a time): each stack to the crafter with the fewest of that element (bags + own moogle + Delivery Box). Logs into each donor with a full stack, //gh ephwithdraw, //gh mailitem. The crafters pick it up as tracked mail. Ends back on ' .. display_name(config.return_character) .. '',
             '  eph status - the running crystal totals per crafter and element, and which donors have full stacks (no logins; also data/eph_crystals.lua)',
             '  (smart Tier 12, the very last tier: //ml eph for one donor at a time when nothing else is due; smart_eph = false turns it off)',
             '  (smart runs //ml arbor as Tier 8 - only when nothing else is due and the spread is over arbor_spread; smart_arbor = false turns it off)',
@@ -7264,7 +7287,7 @@ local function mulelogger_command(...)
             '  (start / startfromhere / loop / test / smart take over from whichever is running)',
             '  status - progress plus one row per character from saved data (no live check); also rewrites ' .. tostring(config.status_file_name) .. ' in this addon\'s folder (kept current automatically for out-of-game checks)',
             '  vein|pond|grove|flotsam|net|crystals|books|full done|reset - mark done today / UNKNOWN for EVERY character;  furrow done | reset [1|2|3|all]',
-            '  furrow recheck - clear every GardenHelper seed error (no seed in any bag - //ml status F E NO SEED; those furrows are skipped until then) and log into each of those characters for a pass. Stays on the last one',
+            '  furrow recheck - clear every GardenHelper seed error (no seed in any bag - //ml status F E NO SEED; those furrows are skipped until then) and log into each of those characters for a pass. Ends back on ' .. display_name(config.return_character) .. '',
             'Status letters: D done today, N not done today, U unknown, S switched off; Books C checked, P purchased, B broke, F gave up today; C (crystals) M moogle missing; L login today + login points (? not seen yet); I inventory d/e/u/s; M tracked mail y/n; S Shining Stars (? not seen yet); Str Storage slots 0-80 (? not read yet); KM Kitron Macarons, all bags (? not counted yet); then gil (1.3M, 450K; ? not read yet)',
             'Inventory is GardenHelper\'s (//gh inv help). RoE objectives + Unity chat are GardenHelper\'s (//gh roe help).',
         }) do
@@ -8260,4 +8283,12 @@ v2.64.2 (2026-12-30) - countdown lines read with colour codes in them too.
 v2.65.0 (2026-12-30) - //ml update (Mark): installs the newest release from
       github.com/thrydwolfvalefor/mulelogger and reloads. check, force,
       previous, <version>, list. New Update.lua, loaded only when used.
+v2.66.0 (2027-01-01) - every sweep ends on Shadowhammer (Mark: "ML smart,
+      ML login, ML mail, and similar commands, have it log back into
+      shadowhammer")
+    - 1/1 00:04 //ml rec ended and stayed on Goldvf. rec / mail, extend,
+      cash, buy, rich humus, coalition humus, arbor, eph and furrow recheck
+      now log back into return_character when they are done (HOME.run), as
+      login and smart do since v2.64.0. //ml stop and a failed login /
+      logout still stay where they are.
 ]]
